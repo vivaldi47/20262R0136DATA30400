@@ -10,3 +10,10 @@ outputs/
 *.bin
 .env
 .DS_Store
+reference/
+docs/
+*.safetensors
+*.ckpt
+checkpoints/
+emb/
+hf/

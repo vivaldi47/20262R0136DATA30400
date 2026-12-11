@@ -18,3 +18,4 @@ checkpoints/
 emb/
 hf/
 results/
+hardneg/

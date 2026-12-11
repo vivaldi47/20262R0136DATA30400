@@ -1,10 +1,15 @@
-"""BM25 baseline: 5 reviews -> one query, match against catalog metadata.
-Usage: python src/bm25.py [--eval]   (--eval: Recall@10 on a train_gold subset)
+"""BM25 baseline: 5 reviews -> one query, matched against catalog metadata (no training).
+
+Texts are the same as for the dense models (common.py): only the review bodies, with
+[[VIDEOID:..]] markers and html tags removed; item = title + store + features + description.
+
+Usage:
+  python src/bm25.py --eval     # Recall@10 on the 2000 hold-out (val2000)
+  python src/bm25.py            # write test submission CSV
 """
 import argparse
-import csv
 import json
-import re
+import os
 import sys
 
 import numpy as np
@@ -12,36 +17,11 @@ import scipy.sparse as sp
 from sklearn.feature_extraction.text import CountVectorizer
 
 sys.path.insert(0, "src")
+from common import (DATA, SEED, TOP_K, item_text, load_json, query_text, recall_at_k,
+                    split_train, topk_from_scores, write_submission)
 from utils import set_seed
 
-DATA = "data"
-TOP_K = 10
 K1, B = 1.5, 0.75
-
-
-def load(p):
-    with open(p, encoding="utf-8") as f:
-        return json.load(f)
-
-
-def to_text(x):
-    if x is None:
-        return ""
-    if isinstance(x, str):
-        return x
-    if isinstance(x, (list, tuple)):
-        return " ".join(to_text(i) for i in x)
-    if isinstance(x, dict):
-        return " ".join(to_text(v) for v in x.values())
-    return str(x)
-
-
-def item_text(it):
-    return " ".join(to_text(it.get(k)) for k in ("title", "store", "features", "description"))
-
-
-def review_text(reviews):
-    return " ".join(to_text(r) for r in reviews)
 
 
 def build_bm25(docs):
@@ -60,44 +40,48 @@ def build_bm25(docs):
     return cv, D.T.tocsr()  # (terms x docs)
 
 
-def search(cv, DT, queries, item_ids, bs=500):
-    out = []
+def search_scores(cv, DT, queries, k, bs=500):
+    """Top-k doc indices and BM25 scores per query, best first."""
+    I, S = [], []
     for s in range(0, len(queries), bs):
         Q = cv.transform(queries[s:s + bs])
         Q.data = np.ones_like(Q.data)  # binary query terms
-        S = (Q @ DT).toarray()
-        top = np.argpartition(-S, TOP_K, axis=1)[:, :TOP_K]
-        for i in range(S.shape[0]):
-            order = top[i][np.argsort(-S[i, top[i]])]
-            out.append([item_ids[j] for j in order])
-    return out
+        i, sc = topk_from_scores((Q @ DT).toarray(), k)
+        I.append(i); S.append(sc)
+    return np.vstack(I), np.vstack(S)
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--eval", action="store_true")
+    ap.add_argument("--eval", action="store_true", help="Recall@10 on the 2000 hold-out")
     ap.add_argument("--out", default="outputs/bm25_submission.csv")
     args = ap.parse_args()
-    set_seed(42)
+    set_seed(SEED)
 
-    catalog = load(f"{DATA}/catalog.json")
+    catalog = load_json(f"{DATA}/catalog.json")
     item_ids = [it["item_id"] for it in catalog]
     cv, DT = build_bm25([item_text(it) for it in catalog])
 
     if args.eval:
-        train = load(f"{DATA}/train_gold.json")[:2000]
-        preds = search(cv, DT, [review_text(t["reviews"]) for t in train], item_ids)
-        hit = np.mean([t["item_id"] in p for t, p in zip(train, preds)])
-        print(f"Recall@10 (2000 train queries): {hit:.4f}")
+        train = load_json(f"{DATA}/train_gold.json")
+        _, va = split_train(len(train))
+        queries = [train[i] for i in va]
+    else:
+        queries = load_json(f"{DATA}/test_queries.json")
+    I, _ = search_scores(cv, DT, [query_text(x) for x in queries], TOP_K)
+    preds = [[item_ids[j] for j in row] for row in I]
+
+    if args.eval:
+        r = recall_at_k(preds, [x["item_id"] for x in queries])
+        row = {"method": "bm25", "k1": K1, "b": B, "eval": f"val{len(queries)} (full catalog)",
+               "recall@10": round(r, 4)}
+        print(f"Recall@10 = {r:.4f}  {json.dumps(row)}")
+        os.makedirs("results", exist_ok=True)
+        with open("results/runs.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps(row) + "\n")
         return
 
-    test = load(f"{DATA}/test_queries.json")
-    preds = search(cv, DT, [review_text(t["reviews"]) for t in test], item_ids)
-    with open(args.out, "w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
-        w.writerow(["query_id"] + [f"item_id_{r}" for r in range(1, TOP_K + 1)])
-        for t, p in zip(test, preds):
-            w.writerow([t["query_id"]] + p)
+    write_submission(args.out, [x["query_id"] for x in queries], preds, valid_ids=item_ids)
     print(f"Saved {len(preds)} rows to {args.out}")
 
 

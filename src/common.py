@@ -49,6 +49,11 @@ def review_texts(instance):
     return out
 
 
+def query_text(instance):
+    """The 5 cleaned reviews of one instance joined into one query text."""
+    return " ".join(review_texts(instance))
+
+
 def item_text(item):
     """title + store + features + description of one catalog item, cleaned."""
     parts = []
@@ -71,8 +76,18 @@ def recall_at_k(preds, golds, k=TOP_K):
     return float(np.mean([g in p[:k] for p, g in zip(preds, golds)]))
 
 
-def write_submission(path, query_ids, preds, k=TOP_K):
-    """CSV: query_id,item_id_1..item_id_k in test_queries order. Checks distinctness."""
+def topk_from_scores(sc, k):
+    """Row-wise top-k of a (queries x items) score matrix: (indices, scores), best first."""
+    idx = np.argpartition(-sc, k - 1, axis=1)[:, :k]
+    part = np.take_along_axis(sc, idx, axis=1)
+    order = np.argsort(-part, axis=1)
+    return np.take_along_axis(idx, order, axis=1), np.take_along_axis(part, order, axis=1)
+
+
+def write_submission(path, query_ids, preds, k=TOP_K, valid_ids=None):
+    """CSV: query_id,item_id_1..item_id_k in test_queries order.
+    Checks: k distinct ids per row, and (if valid_ids given) every id is a catalog id."""
+    valid = set(valid_ids) if valid_ids is not None else None
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
@@ -80,4 +95,5 @@ def write_submission(path, query_ids, preds, k=TOP_K):
         for q, p in zip(query_ids, preds):
             p = list(p)[:k]
             assert len(p) == k and len(set(p)) == k, f"bad prediction for {q}"
+            assert valid is None or all(x in valid for x in p), f"unknown item id for {q}"
             w.writerow([q] + p)

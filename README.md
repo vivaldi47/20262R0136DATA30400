@@ -11,7 +11,6 @@ five reviews ─┬─ BM25 (reviews <-> item text)                      ┐
               └─ review kNN vote (reviews <-> labeled training      ┘
                  reviews, review encoder + review dates)
    -> cross-encoder rerank (+ predicted category in the item text)
-   -> query-item graph propagation over all test queries
    -> top-10 item IDs
 ```
 
@@ -22,8 +21,10 @@ five reviews ─┬─ BM25 (reviews <-> item text)                      ┐
   encoder is a copy of the bi-encoder fine-tuned to match two parts of the same review set.
 - **Item text**: title, store, features, description, plus GPT-4o mini keywords and synthetic reviews
   generated from the metadata only.
-- Every weight (fusion, threshold, reranking, propagation) is chosen on a 2,000-instance validation split
-  of `train_gold.json`.
+- Every weight (fusion, threshold, dates, reranking) is chosen on a 2,000-instance validation split
+  of `train_gold.json`. Query-item graph propagation (`src/graph_rerank.py`) is used in step 1 and in the
+  intermediate steps; it was no longer selected on validation once review dates were added, so the final
+  system does not use it.
 
 Both pretrained models are documented as trained without Amazon product data
 (Contriever: Wikipedia/CCNet + MS MARCO; ELECTRA: Wikipedia + BooksCorpus, fine-tuned on MS MARCO).
@@ -67,8 +68,16 @@ because the validation split is part of its training data.
 
 ## Trained models
 
-Download and unpack into `checkpoints/` for `bash run_all.sh predict`:
-<Google Drive link: checkpoints/ft_20, checkpoints/ce_20, checkpoints/qq>
+`final_models.zip` (1.2 GB): https://drive.google.com/file/d/1w0iz-0l41O1JUL7aH_x0aXWxkjBRdfnC/view?usp=sharing
+
+It contains `checkpoints/ft_20/epoch3` (bi-encoder with the item GCN weights `gnn.pt`), `checkpoints/ce_20`
+(cross-encoder) and `checkpoints/qq/epoch2` (review encoder). Unzip it in the repository root, then run
+`bash run_all.sh predict`:
+
+```bash
+unzip final_models.zip      # creates checkpoints/ft_20, checkpoints/ce_20, checkpoints/qq
+bash run_all.sh predict     # -> outputs/2022150454_final.csv
+```
 
 ## LLM usage
 

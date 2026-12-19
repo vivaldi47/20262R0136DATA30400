@@ -18,12 +18,11 @@ log() { echo "[$(date '+%F %T')] $*"; }
 
 if [ "${1:-full}" = "predict" ]; then
   # Trained models from the download link: checkpoints/ft_20/epoch3, checkpoints/ce_20, checkpoints/qq/epoch2.
-  # Settings chosen on validation in step 6 (see README).
+  # Settings chosen on validation in step 6 (graph propagation was not selected, so it is off).
   log "final prediction with the downloaded models"
   python src/rerank.py --fp16 $RB --cat_input --ce checkpoints/ce_20 --retriever checkpoints/ft_20/epoch3 $AUG \
     --nb --nb_model checkpoints/qq/epoch2 --nb_time --nb_k 300 \
-    --w_nb FINAL_W_NB --nb_tau FINAL_TAU --w_time FINAL_W_TIME --nb_sigma FINAL_SIGMA \
-    --alpha FINAL_ALPHA --graph --graph_setting FINAL_GRAPH \
+    --w_nb 1.5 --nb_tau 0.55 --w_time 0.3 --nb_sigma 365 --alpha 0.75 \
     --out outputs/2022150454_final.csv
   exit 0
 fi

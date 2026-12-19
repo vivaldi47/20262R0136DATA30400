@@ -1,0 +1,6 @@
+{
+ "model": "gpt-4o-mini",
+ "calls": 915,
+ "prompt_tokens": 8442152,
+ "completion_tokens": 5103000
+}

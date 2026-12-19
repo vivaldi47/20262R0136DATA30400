@@ -1,8 +1,9 @@
+# Python 3.10, CUDA GPU (tested on one NVIDIA L4, 24 GB)
+torch==2.10.0
+transformers==5.20.2
+sentence-transformers==6.3.0
+scikit-learn==1.7.2
+scipy
 numpy
-torch
-rank_bm25
-sentence-transformers
-transformers
-scikit-learn
-pandas
-tqdm
+tqdm==4.70.0
+openai==3.74.0

@@ -19,3 +19,5 @@ emb/
 hf/
 results/
 hardneg/
+report/
+.Rhistory

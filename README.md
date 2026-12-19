@@ -26,8 +26,9 @@ five reviews ─┬─ BM25 (reviews <-> item text)                      ┐
   intermediate steps; it was no longer selected on validation once review dates were added, so the final
   system does not use it.
 
-Both pretrained models are documented as trained without Amazon product data
-(Contriever: Wikipedia/CCNet + MS MARCO; ELECTRA: Wikipedia + BooksCorpus, fine-tuned on MS MARCO).
+Neither pretrained model was fine-tuned on Amazon product data, according to its documentation
+(Contriever: pre-trained on Wikipedia/CCNet, fine-tuned on MS MARCO; ELECTRA: pre-trained on Wikipedia +
+BooksCorpus, fine-tuned on MS MARCO).
 
 ## Environment
 

@@ -49,20 +49,87 @@ def review_texts(instance):
     return out
 
 
+REVIEW_BUDGET = 0  # 0 = no cap; set with set_review_budget()
+
+
+def set_review_budget(words):
+    """Cap the joined query at about `words` words so all 5 reviews fit the encoder window."""
+    global REVIEW_BUDGET
+    REVIEW_BUDGET = int(words or 0)
+
+
+def _fair_cap(lengths, budget):
+    """Largest per-review cap c with sum(min(len_i, c)) <= budget (short reviews stay whole)."""
+    lo, hi = 0, max(lengths)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if sum(min(n, mid) for n in lengths) <= budget:
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo
+
+
 def query_text(instance):
-    """The 5 cleaned reviews of one instance joined into one query text."""
-    return " ".join(review_texts(instance))
+    """The 5 cleaned reviews of one instance joined into one query text.
+    With a review budget, long queries are cut fairly: every review keeps its first c words,
+    so the 4th and 5th review are no longer dropped by the 512-token encoder window."""
+    return join_reviews(review_texts(instance))
+
+
+def join_reviews(revs):
+    """Join cleaned reviews into one query text, applying the fair review budget."""
+    if REVIEW_BUDGET:
+        words = [r.split() for r in revs]
+        if sum(map(len, words)) > REVIEW_BUDGET:
+            c = _fair_cap([len(w) for w in words], REVIEW_BUDGET)
+            revs = [" ".join(w[:c]) for w in words]
+    return " ".join(revs)
+
+
+ITEM_AUG = {}       # item_id -> {"reviews": [...], "keywords": [...]} from llm_augment.py
+ITEM_AUG_TAG = ""   # goes into embedding cache keys
+
+
+def set_item_aug(path):
+    """Append the GPT-4o mini synthetic reviews + keywords (metadata-only) to every item document."""
+    global ITEM_AUG, ITEM_AUG_TAG
+    ITEM_AUG, ITEM_AUG_TAG = {}, ""
+    if path:
+        ITEM_AUG = load_json(path)
+        ITEM_AUG_TAG = f"aug{len(ITEM_AUG)}_{int(os.path.getmtime(path))}"
 
 
 def item_text(item):
-    """title + store + features + description of one catalog item, cleaned."""
+    """title + store + features + description of one catalog item, cleaned
+    (+ GPT-4o mini keywords and synthetic reviews when set_item_aug() was called).
+    The short keyword list goes right after the title and store; the synthetic reviews go at the END,
+    so the original metadata is never pushed out of the 512-token window: long listings lose (part of)
+    the synthetic reviews instead, and short listings, which need them most, keep them whole."""
+    a = ITEM_AUG.get(item["item_id"]) if ITEM_AUG else None
     parts = []
     for k in ("title", "store", "features", "description"):
         v = item.get(k)
         if isinstance(v, (list, tuple)):
             v = " ".join(str(x) for x in v)
         parts.append(clean_text(v))
+        if k == "store" and a and a.get("keywords"):
+            parts.append(clean_text("Keywords: " + ", ".join(a["keywords"]) + "."))
+    if a and a.get("reviews"):
+        parts.append(clean_text(" ".join(a["reviews"])))
     return " ".join(p for p in parts if p)
+
+
+def pick_pseudo_top(ps, top, min_prec=0.0):
+    """Fraction of the most confident test pseudo-labels to use. With min_prec > 0: the largest fraction
+    in the --pseudo_out table whose top-1 precision on val is at least min_prec (lecture 6: confidence
+    threshold); falls back to the smallest fraction if none reaches it."""
+    if min_prec > 0:
+        table = ps["val_table"]
+        ok = [float(k) for k, v in table.items() if v["val_precision"] is not None and v["val_precision"] >= min_prec]
+        top = max(ok) if ok else min(float(k) for k in table)
+        print(f"pseudo-labels: val precision >= {min_prec} up to the top {top:.0%} of test queries")
+    return top
 
 
 def split_train(n, val_size=2000, seed=SEED):

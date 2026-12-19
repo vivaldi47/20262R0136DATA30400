@@ -22,7 +22,7 @@ import time
 import numpy as np
 
 sys.path.insert(0, "src")
-from common import (DATA, SEED, TOP_K, item_text, load_json, query_text, recall_at_k,
+from common import (set_review_budget, set_item_aug, DATA, SEED, TOP_K, item_text, load_json, query_text, recall_at_k,
                     review_texts, setup_hf_cache, split_train, topk_from_scores, write_submission)
 from utils import set_seed
 
@@ -42,6 +42,9 @@ def get_args():
     ap.add_argument("--batch", type=int, default=64)
     ap.add_argument("--fp16", action="store_true", help="half precision (CUDA only)")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--aug_file", default=None, help="llm_logs/item_aug.json: add GPT-4o mini item text")
+    ap.add_argument("--review_budget", type=int, default=0,
+                    help="cap the 5 joined reviews at ~N words, shared fairly (0 = off; 350 ~ 512 tokens)")
     return ap.parse_args()
 
 
@@ -67,8 +70,30 @@ def emb_cache_path(args, item_ids):
     weights = os.path.join(args.model, "model.safetensors")
     if os.path.exists(weights):  # local checkpoint: retraining into the same folder changes the time
         tag += f"_m{int(os.path.getmtime(weights))}"
-    h = hashlib.md5("\n".join(item_ids).encode()).hexdigest()[:8]
+    from common import ITEM_AUG_TAG
+    h = hashlib.md5(("\n".join(item_ids) + ITEM_AUG_TAG).encode()).hexdigest()[:8]
     return os.path.join(EMB_DIR, f"{tag}_L{args.max_len}{'_fp16' if args.fp16 else ''}_{h}.npy")
+
+
+def apply_item_gnn(E, items, model_dir):
+    """If the checkpoint has gnn.pt (train_biencoder.py --gnn): z = norm(e + W . mean(neighbour e))."""
+    path = os.path.join(model_dir, "gnn.pt")
+    if not os.path.exists(path):
+        return E
+    import torch
+    g = torch.load(path, map_location="cpu", weights_only=False)
+    W = g["W"].numpy()
+    here = {it["item_id"]: n for n, it in enumerate(items)}
+    rows = [here.get(i, -1) for i in g["ids"]]   # neighbour lists index g["ids"]
+    M = np.zeros_like(E)
+    gpos = {i: n for n, i in enumerate(g["ids"])}
+    for n, it in enumerate(items):
+        nb = [rows[j] for j in g["nbrs"][gpos[it["item_id"]]] if rows[j] >= 0] if it["item_id"] in gpos else []
+        if nb:
+            M[n] = E[nb].mean(0)
+    Z = E + M @ W.T
+    print(f"applied item GNN from {path}")
+    return (Z / np.linalg.norm(Z, axis=1, keepdims=True).clip(1e-12)).astype(np.float32)
 
 
 def item_embeddings(model, args, items):
@@ -76,13 +101,13 @@ def item_embeddings(model, args, items):
     if os.path.exists(path):
         E = np.load(path)
         print(f"loaded cached item embeddings {path} {E.shape}")
-        return E
+        return apply_item_gnn(E, items, args.model)
     os.makedirs(EMB_DIR, exist_ok=True)
     t = time.time()
     E = encode(model, [item_text(it) for it in items], args.batch)
     np.save(path, E)
     print(f"encoded items {E.shape} in {time.time() - t:.0f}s -> {path}")
-    return E
+    return apply_item_gnn(E, items, args.model)
 
 
 def query_embeddings(model, args, instances):
@@ -110,6 +135,8 @@ def topk(Q, E, item_ids, k=TOP_K, bs=1000):
 
 def main():
     args = get_args()
+    set_review_budget(args.review_budget)
+    set_item_aug(args.aug_file)
     set_seed(SEED)
     catalog = load_json(f"{DATA}/catalog.json")
 

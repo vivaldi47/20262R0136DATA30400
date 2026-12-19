@@ -17,7 +17,7 @@ import scipy.sparse as sp
 from sklearn.feature_extraction.text import CountVectorizer
 
 sys.path.insert(0, "src")
-from common import (DATA, SEED, TOP_K, item_text, load_json, query_text, recall_at_k,
+from common import (set_item_aug, DATA, SEED, TOP_K, item_text, load_json, query_text, recall_at_k,
                     split_train, topk_from_scores, write_submission)
 from utils import set_seed
 
@@ -55,7 +55,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--eval", action="store_true", help="Recall@10 on the 2000 hold-out")
     ap.add_argument("--out", default="outputs/bm25_submission.csv")
+    ap.add_argument("--aug_file", default=None, help="llm_logs/item_aug.json: add GPT-4o mini item text")
     args = ap.parse_args()
+    set_item_aug(args.aug_file)
     set_seed(SEED)
 
     catalog = load_json(f"{DATA}/catalog.json")
